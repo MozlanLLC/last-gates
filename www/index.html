@@ -790,7 +790,7 @@ function buildFloor(first){
   var bs=spawn('boss',arena.cx+120,arena.cy,false);bs.boss=1;bs.bf=floor;bs.label='Страж разлома: '+BOSS[floor-1].n;bs.eff=BOSS[floor-1].eff;bs.atk=0;}
  floorN=mons.length;total=first?mons.length:total+mons.length;
  if(!C.fl[floor]){C.fl[floor]=1;gainXp(40*floor,'первый спуск на этаж '+floor);}
- say('Этаж '+floor+' · '+F.n);
+ say(TEST0?'Этаж 0 · испытательный: модели героя и гоблинов':'Этаж '+floor+' · '+F.n);
 }
 var closedF=false,floorN=0,downMsg=0,ehz=[],fxs=[],traps=[],decals=[];
 function decal(x,y,r,col,k){decals.push({x:x,y:y,r:r,col:col,k:k,t0:elapsed,sd:Math.random()*1000});if(decals.length>160)decals.shift();}
@@ -1068,7 +1068,7 @@ function coopDrawW(){if(!coop||!coop.me)return;var pl=coopPeers();
   if(p.down){ctx.fillStyle='#ff9aa0';ctx.fillText('Поднять! '+Math.ceil(p.down)+' с',p.x,p.y+30);if(p.rv>0){ctx.strokeStyle='#6fdc8c';ctx.lineWidth=3;ctx.beginPath();ctx.arc(p.x,p.y,22,-1.57,-1.57+6.283*p.rv);ctx.stroke();}}});
  [portal,down,rift&&(rift.exit||(!rift.used?rift:null))].forEach(function(pt){if(!pt)return;var n=0;pl.forEach(function(p){if(dist(p,pt)<26)n++;});if(n){ctx.textAlign='center';ctx.font='bold 13px system-ui,sans-serif';ctx.fillStyle=n===pl.length?'#6fdc8c':'#ffe2a8';ctx.fillText(n+' / '+pl.length+' в круге',pt.x,pt.y-48);}});}
 
-var GVER='0.58',colo=null,GLR=['D','C','B','A','S'],GLT=[0,1200,1400,1600,1800],GLF=[1000,2500,4500,7000,10000],GLE=[0,0,0.1,0.2,0.35],SHN=['Кассий','Брут','Тарвин','Мирра','Гракх','Ульф','Сайра','Дерек','Нима','Корвус','Велла','Арден','Торн','Ису','Ракша','Фенн'];
+var GVER='0.59',colo=null,GLR=['D','C','B','A','S'],GLT=[0,1200,1400,1600,1800],GLF=[1000,2500,4500,7000,10000],GLE=[0,0,0.1,0.2,0.35],SHN=['Кассий','Брут','Тарвин','Мирра','Гракх','Ульф','Сайра','Дерек','Нима','Корвус','Велла','Арден','Торн','Ису','Ракша','Фенн'];
 function glr(){C.ar=C.ar||{r:1000,w:0,l:0,d:0};var r=0;for(var i=1;i<5;i++)if(C.ar.r>=GLT[i])r=i;return r;}
 function genColo(){MW=36;AH=26;MH=28;map=new Uint8Array(MW*MH);seen=new Uint8Array(MW*MH);vis=new Uint8Array(MW*MH);visL=[];flowD=null;flowTile=-1;hid=new Uint8Array(MW*MH);secret=null;crackHint=false;arena=null;
  var cx=18,cy=13,i,j;for(j=0;j<MH;j++)for(i=0;i<MW;i++){var dx=(i+0.5-cx)/15.5,dy=(j+0.5-cy)/10.5;if(dx*dx+dy*dy<=1)map[j*MW+i]=1;seen[j*MW+i]=1;}
@@ -1218,7 +1218,7 @@ function coloScreen(){tipOnce('colo');setBg('gate');var gi=glr(),a=C.ar,fee=cfee
  h+='</div><p style="font-size:12px">Рейтинг стартует с 1000. Победа над равным даёт около +16, над сильным больше. Ниже начала своего ранга больше чем на 50 очков не опуститься. Раз в неделю лучшие 10 получат титул и сундук с уникальным предметом (с сервером).</p>';
  show(h+back());on('bk',city);on('cgo',coloStart);on('cfind',arenaSearch);}
 function start(){closedF=false;colo=null;if(coop&&!coop.host)coop=null;setTimeout(heartbeat,300);qClr=0;downMsg=0;floor=1;timeLeft=GATE_TIME;elapsed=0;dark=0;stones=0;kills=0;shake=0;msg='';msgT=0;total=0;buildFloor(true);state='play';ui.className='hide';}
-function nextFloor(){sfx('portal');floor++;buildFloor(false);coopSendFloor();setTimeout(heartbeat,50);if(C.q&&!C.q.done&&C.q.t==='deep'&&floor>=C.q.f&&!C.q.c){C.q.c=1;say('Задание: этаж '+floor+' достигнут — теперь вернитесь живым');}save();}
+function nextFloor(){sfx('portal');floor++;TEST0=false;buildFloor(false);coopSendFloor();setTimeout(heartbeat,50);if(C.q&&!C.q.done&&C.q.t==='deep'&&floor>=C.q.f&&!C.q.c){C.q.c=1;say('Задание: этаж '+floor+' достигнут — теперь вернитесь живым');}save();}
 function bossAI(m,dt,d,ux,uy,sp){
  var ph=m.hp<m.mhp*0.5?2:1,q=ph===2?1.35:1;
  if(ph===2&&!m.summ){m.summ=1;sfx('boss');say(m.label+' в ярости');for(var i=0;i<3;i++){var c=spawn(FLOORS[floor-1].t[0],m.x+rnd(-60,60),m.y+rnd(-60,60),false);c.state='chase';total++;}}
@@ -2044,7 +2044,7 @@ function finish(alive){if(coopM()&&!coop.endOK)return;if(colo){coloEnd(alive?'dr
  h+='<p>Убито монстров: '+kills+' из '+total+' · глубина: этаж '+floor+' · время в Лабиринте: '+tm+'</p><button id="go">В город</button>';
  box.innerHTML=h;ui.className='';ui.scrollTop=0;on('go',city);
 }
-function city(){if(CLOUDPEND&&!colo&&!(coop&&coop.me)){CLOUDPEND=null;load();MC=null;hero=null;toast('Загружен более новый прогресс с другого устройства',null,4500);}scrN='city';setBg('city');tipOnce('city');setTimeout(heartbeat,50);if(C&&C.test)C.test=false;
+function city(){if(CLOUDPEND&&!colo&&!(coop&&coop.me)){CLOUDPEND=null;load();MC=null;hero=null;toast('Загружен более новый прогресс с другого устройства',null,4500);}scrN='city';setBg('city');tipOnce('city');setTimeout(heartbeat,50);TEST0=false;if(C&&C.test)C.test=false;
  show('<h1>Оплот</h1><p>'+(gearIcon()?'<img src="'+gearIcon()+'" width="52" height="52" style="vertical-align:middle;margin-right:6px;border-radius:50%;background:#151a2a;border:1.5px solid '+(C.sp+C.pp+C.tp>0?'#ffc53d':'#2f3750')+'">':'')+RACES[C.race].name+' · уровень '+C.lvl+' · ранг Гильдии: '+RANKS[rank()-1]+'</p><p class="stat">Золото: '+C.gold+(C.debt?' · есть долг перед Казначейством':'')+'</p>'+partyHtml('city')+'<div class="races">'+
   cb('gate','Врата Лабиринта','Спуск в Лабиринт · десятина '+tax()+' золота','gate','#c9b8ff','gateb')+cb('hero','Герой','Характеристики, эссенции, камни, древо'+(C.sp+C.pp+C.tp>0?'<br><span style="color:#ffc53d">есть очки!</span>':''),'heroI','#e0c48a',C.sp+C.pp+C.tp>0?'glw':'')+cb('gear','Снаряжение','Надетые вещи и сумка: '+C.bag.length+' из 20','armor','#6aa5ff')+cb('stash','Сундук','Склад вещей: '+((C.stash||[]).length)+' из 40','chest','#d8a060')+cb('smith','Кузница','Покупка, улучшение, заказ','anvil','#ff8a3d')+cb('guild','Гильдия','Ранг и бестиарий','banner','#e5484d')+cb('friends','Друзья',ACC?'Ваш ник: '+ACC.nick:'Нужен аккаунт','friends','#6fdc8c')+cb('colo','Колизей','Арена · ранг '+GLR[glr()]+' · рейтинг '+C.ar.r+'<br><span style="color:#6fdc8c">открыт для теста</span>','sword','#e5484d')+cb('alch','Алхимик','Сосуды и камни возврата','flask','#6fdc8c')+cb('temple','Храм','Эссенции и пассивное древо','temple','#9b7bff')+cb('treas','Казначейство','Десятина и долги','coins','#ffc53d')+cb('saves','Настройки','Звук, новый герой','cog','#8f99b3')+
   '</div>');
@@ -2085,7 +2085,8 @@ function gate(){if(C&&!C.tut&&!window.__noTut){tutorial(0);return;}scrN='gate';s
  var ptop=(PARTY?partyHtml('gate'):'')+(ACC&&(!PARTY||(PARTY.leader===MYUID&&PARTY.members.length<PMAX))?'<div id="gfr"></div>':'');
  if(PARTY&&PARTY.members.length>1)h=h.replace(/<button id="go">[^<]*<\/button>/,'');
  if(ptop)h=h.replace('<div id="qbx">',ptop+'<div id="qbx">');
- show(h+back());on('bk',city);partyBind();gateFriends();each('lf',function(){var k=this.getAttribute('data-k'),o=k[0]==='q'?C.lf.q:C.lf.g,n=+k.slice(1);if(o[n])delete o[n];else o[n]=1;save();gate();});qBind(gate);on('go',function(){if(!C.q)C.qOff=null;if(!C.debt){if(C.gold>=t)C.gold-=t;else C.debt=true;}save();start();});
+ if(!PARTY||PARTY.members.length<2)h+='<p class="pts" style="margin-top:14px">Испытательный этаж: герой и гоблины из 3D-моделей. Бесплатно, без десятины.</p><button id="go0" style="background:#1d2a3a">Этаж 0 · тест моделей</button>';
+ show(h+back());on('bk',city);partyBind();gateFriends();each('lf',function(){var k=this.getAttribute('data-k'),o=k[0]==='q'?C.lf.q:C.lf.g,n=+k.slice(1);if(o[n])delete o[n];else o[n]=1;save();gate();});qBind(gate);on('go',function(){TEST0=false;if(!C.q)C.qOff=null;if(!C.debt){if(C.gold>=t)C.gold-=t;else C.debt=true;}save();start();});on('go0',function(){TEST0=true;save();start();});
 }
 var BEST={gob:'Быстрый удар вблизи после короткого замаха.',sling:'Держит дистанцию и кидает камни. От снаряда спасает перекат.',slime:'Прыгает издалека. После смерти распадается на двух слизнёков.',mini:'Мелкий и быстрый, прыгает как слизень.',guard:'Бьёт по площади: красная зона показывает удар заранее. Защита 40 срезает ваш урон.',elite:'Сидит в дальней комнате. Удар по площади шире и сильнее, чем у обычного стража.'};
 var BAI={gob:'Бьёт вблизи после короткого замаха.',sling:'Держит дистанцию и стреляет. От снаряда спасает перекат.',slime:'Прыгает издалека.',guard:'Бьёт по площади: красная зона показывает удар заранее.'};
@@ -2765,7 +2766,7 @@ function drawMon(m,i){
  var rise=m.born===undefined?1:clamp((elapsed-m.born)/0.4,0,1),wnd=m.state==='wind'||m.state==='rushw'?clamp(1-m.t/0.5,0,1):0,lg=m.lgE===undefined?0:clamp(1-(elapsed-m.lgE)/0.18,0,1),lca=Math.cos(m.ang),lsa=Math.sin(m.ang),lof=-wnd*6+lg*10,dstr=lg*0.22-wnd*0.12+(m.dy0?m.dy0:0);
  if(rise<1&&rise>0){ctx.fillStyle='rgba(30,22,16,'+(0.6*(1-rise))+')';ctx.beginPath();ctx.ellipse(x,y+m.r*0.5,m.r*1.4,m.r*0.7,0,0,6.283);ctx.fill();if(Math.random()<0.4)parts.push({x:x+rnd(-m.r,m.r),y:y+m.r*0.4,vx:rnd(-30,30),vy:-rnd(20,60),col:'rgba(120,100,80,0.8)',t:0.4});}
  ctx.save();ctx.translate(x+(m.kbx||0)*kbf+lca*lof,y+(m.kby||0)*kbf+lsa*lof+(1-rise)*m.r);if(dstr){ctx.rotate(m.ang);ctx.scale(1+dstr,1-dstr*0.6);ctx.rotate(-m.ang);}ctx.scale(sqh*(2-brt)*(1+wnd*0.07)*(0.3+0.7*rise),brt/sqh*(1+wnd*0.07)*(0.3+0.7*rise));ctx.translate(-x,-y);if(rise<1)ctx.globalAlpha=0.3+0.7*rise;
- var GSP=GOBS[m.type]&&SPR.gob&&SPR.gob.ok&&SPRON&&!m.boss;
+ var GSP=GOBS[m.type]&&SPR.gob&&SPR.gob.ok&&TEST0&&!m.boss;
  if(GSP){var gfr=wnd>0?(wnd<0.5?8:9):lg>0?(lg>0.5?10:11):step?2+Math.floor(step*1.1)%6:Math.floor(elapsed*1.6+i)%2;sprShadow(x,y+m.r*0.55,m.r);sprDraw('gob',x,y+m.r*0.55,m.r*(m.type==='gbrute'?5.0:4.6),m.ang,gfr,fl);}
  else if(v.k==='h')human(x,y,m.r,m.ang,{skin:v.skin,body:v.body,head:v.head,hair:v.hair,ears:v.ears,eyes:v.eyes,weapon:v.weapon,shield:v.shield,cape:v.cape,orb:v.orb,step:step,flash:fl,sw:m.state==='wind'&&m.ai==='gob'?clamp(1-m.t/0.3,0,1):-1});
  else if(v.k==='w')beast(x,y,m.r,m.ang,v.col,step,fl);
@@ -2781,9 +2782,9 @@ function drawMon(m,i){
  if(wnd>0.2){ctx.strokeStyle='rgba(255,90,90,'+(wnd*0.6)+')';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,m.r+5+wnd*4,m.ang-0.7,m.ang+0.7);ctx.stroke();}
  if(m.state==='rushw'){ctx.strokeStyle=JMP[m.type]?'rgba('+JC[JMP[m.type].e]+',0.5)':'rgba(255,107,107,0.55)';ctx.lineWidth=m.r*1.4;ctx.lineCap='butt';ln(m.x,m.y,m.x+m.vx*190,m.y+m.vy*190);ctx.lineCap='round';}
  if(m.state==='wind'&&JMP[m.type]&&m.ai==='slime')glow(m.x,m.y,m.r*2.2,JC[JMP[m.type].e],0.45);
- if(m.state==='wind'||m.state==='rushw'){ctx.fillStyle='#ff6b6b';ctx.font='bold 13px system-ui,sans-serif';ctx.fillText('!',m.x,m.y-m.r-(GOBS[m.type]&&SPRON?m.r*2.4:0)-(m.hp<m.mhp?14:6));}
+ if(m.state==='wind'||m.state==='rushw'){ctx.fillStyle='#ff6b6b';ctx.font='bold 13px system-ui,sans-serif';ctx.fillText('!',m.x,m.y-m.r-(GOBS[m.type]&&TEST0?m.r*2.4:0)-(m.hp<m.mhp?14:6));}
  if(m.swg>0){ctx.strokeStyle='rgba(255,220,200,'+(m.swg*4)+')';ctx.lineWidth=3;ctx.beginPath();ctx.arc(m.x,m.y,m.r+14,m.ang-0.9,m.ang+0.9);ctx.stroke();}
- if(m.hp<m.mhp||m.elite){var bw=m.elite?56:26;bar(m.x-bw/2,m.y-m.r-(GOBS[m.type]&&SPRON?m.r*2.4:0)-(m.elite?16:10),bw,m.elite?4:3,m.hp/m.mhp,m.elite?'#ffc53d':'#e5484d');}
+ if(m.hp<m.mhp||m.elite){var bw=m.elite?56:26;bar(m.x-bw/2,m.y-m.r-(GOBS[m.type]&&TEST0?m.r*2.4:0)-(m.elite?16:10),bw,m.elite?4:3,m.hp/m.mhp,m.elite?'#ffc53d':'#e5484d');}
  var mat=TYPES[m.type].aura;if(mat&&m.state!=='idle'){var mpu=0.5+0.5*Math.sin(elapsed*3+i);ctx.strokeStyle='rgba('+AURC[mat]+','+(0.12+0.08*mpu)+')';ctx.lineWidth=1;ctx.beginPath();ctx.arc(m.x,m.y,170,0,6.283);ctx.stroke();auraFX(m.x,m.y,mat,m.r/16,i);}
  if(m.aD>1||m.aS>1||m.aG>0){ctx.fillStyle='rgba('+(m.aD>1?AURC.dmg:m.aS>1?AURC.haste:AURC.guard)+',0.8)';circ(m.x+m.r*0.8,m.y-m.r*0.8,2.5);}
  if(m.enr)glow(m.x,m.y,m.r*1.8,'229,72,77',0.3+0.1*Math.sin(elapsed*10));
@@ -3002,9 +3003,9 @@ function mnDown(px,py,chan,lb,c,closed){var t=elapsed,rx=30,ry=21,i,c2=closed?'9
  ctx.fillStyle='rgba(20,16,14,0.88)';ctx.beginPath();ctx.moveTo(px-5,ly+9);ctx.lineTo(px+5,ly+9);ctx.lineTo(px,ly+14);ctx.fill();ctx.fillStyle=closed?'#8a90a6':'rgb('+c2+')';ctx.textAlign='center';ctx.fillText(lb,px,ly+4);ctx.font='11px system-ui,sans-serif';}
 
 /* ===== 2.5D-спрайты из 3D-моделей (character.fbx, goblin.fbx): 8 направлений × кадры ===== */
-var SPR={},SPRON=true,GOBS={gob:1,gbrute:1,shieldg:1,sling:1,gshaman:1};
+var SPR={},TEST0=false,GOBS={gob:1,gbrute:1,shieldg:1,sling:1,gshaman:1};
 function sprLoad(k,src,c,ax,ay,n){if(typeof Image==='undefined')return;var im=new Image();SPR[k]={im:im,ok:0,c:c,ax:ax,ay:ay,n:n};im.onload=function(){SPR[k].ok=1;};im.src=src;}
-function sprDraw(k,x,y,D,ang,fr,fl,a){var S=SPR[k];if(!S||!S.ok||!SPRON)return false;var d=((Math.round(ang/0.785398)%8)+8)%8,c=S.c,sc=D/c;fr=Math.max(0,Math.min(S.n-1,fr|0));
+function sprDraw(k,x,y,D,ang,fr,fl,a){var S=SPR[k];if(!S||!S.ok||!TEST0)return false;var d=((Math.round(ang/0.785398)%8)+8)%8,c=S.c,sc=D/c;fr=Math.max(0,Math.min(S.n-1,fr|0));
  var dx=x-S.ax*sc,dy=y-S.ay*sc;ctx.drawImage(S.im,fr*c,d*c,c,c,dx,dy,D,D);
  if(fl){ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=0.55*(a||1);ctx.drawImage(S.im,fr*c,d*c,c,c,dx,dy,D,D);ctx.restore();}return true;}
 function sprShadow(x,y,r){ctx.fillStyle='rgba(0,0,0,0.35)';ctx.beginPath();ctx.ellipse(x,y,r*1.15,r*0.45,0,0,6.283);ctx.fill();}
@@ -3211,7 +3212,7 @@ function hud(){
   else{ctx.fillStyle='#9aa4bd';ctx.fillText(lab,HL.cx,14);ctx.fillStyle=timeLeft<60?'#ff6b6b':'#f4f7ff';ctx.font='bold 20px system-ui,sans-serif';ctx.fillText(tt,HL.cx,34);}}
  else if(HL.narrow){ctx.fillStyle='#ff6b6b';ctx.font='bold 14px system-ui,sans-serif';ctx.fillText('Тьма ×'+dark+' · к Вратам этажа',HL.cx,HL.ty+1);}
  else{ctx.fillStyle='#ff6b6b';ctx.font='bold 18px system-ui,sans-serif';ctx.fillText('Тьма ×'+dark,HL.cx,22);ctx.font='11px system-ui,sans-serif';ctx.fillText('монстры сильнее на '+dark*20+'% · идите к Вратам этажа',HL.cx,42);}
- ctx.textAlign='right';ctx.font='bold 12px system-ui,sans-serif';ctx.fillStyle='#f4f7ff';ctx.fillText(colo?'Колизей · ранг '+GLR[colo.gi]:'Этаж '+floor,VW-16,16);
+ ctx.textAlign='right';ctx.font='bold 12px system-ui,sans-serif';ctx.fillStyle='#f4f7ff';ctx.fillText(colo?'Колизей · ранг '+GLR[colo.gi]:TEST0?'Этаж 0 · тест':'Этаж '+floor,VW-16,16);
  ctx.font='11px system-ui,sans-serif';ctx.fillStyle='#9aa4bd';ctx.fillText(colo?(colo.duel?'против '+colo.duel:'бой с тенью'):FLOORS[floor-1].n,VW-16,31);
  ctx.fillStyle='#c9b8ff';if(!colo)ctx.fillText('Камни маны: '+stones,VW-16,47);ctx.fillStyle='#9aa4bd';if(!colo)ctx.fillText('Монстры: '+kills+' / '+total,VW-16,62);
  ctx.textAlign='left';var stx=[];if(hero.pois)stx.push(hero.pois.k==='fire'?'ожог':hero.pois.k==='bleed'?'кровотечение':'яд');if(hero.buffT>0)stx.push('клич');if(hero.slowT>0)stx.push('замедление');if(floor===4)stx.push('холод');
