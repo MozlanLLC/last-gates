@@ -314,6 +314,13 @@ function onMsg(c, m) {
       p.members.forEach(x => toUid(x, { t: 'start', host: uid, members: mem }));
       partyPush(p); return;
     }
+    case 'prof': { // профиль героя для просмотра участниками группы (в лобби и в бою)
+      if (!p) return; const j = JSON.stringify(m.d || null); if (j.length > 150000) return;
+      const msg = { t: 'prof', from: uid, d: m.d || null, q: !!m.q };
+      if (m.to) { if (p.members.includes(m.to | 0) && (m.to | 0) !== uid) toUid(m.to | 0, msg); }
+      else p.members.forEach(x => { if (x !== uid) toUid(x, msg); });
+      return;
+    }
     case 'rel': {
       const did = userDuel.get(uid), dd = did && duels.get(did);
       if (dd) { const other = dd.a === uid ? dd.b : dd.a; toUid(other, { t: 'rel', from: uid, d: m.d }); return; }
