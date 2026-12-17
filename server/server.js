@@ -321,6 +321,11 @@ function onMsg(c, m) {
       else p.members.forEach(x => { if (x !== uid) toUid(x, msg); });
       return;
     }
+    case 'town': { // позиция героя в общем городе — всем участникам группы (в любом состоянии группы)
+      if (!p || !m.d || typeof m.d !== 'object') return; const j = JSON.stringify(m.d); if (j.length > 300) return;
+      p.members.forEach(x => { if (x !== uid) toUid(x, { t: 'town', from: uid, d: m.d }); });
+      return;
+    }
     case 'rel': {
       const did = userDuel.get(uid), dd = did && duels.get(did);
       if (dd) { const other = dd.a === uid ? dd.b : dd.a; toUid(other, { t: 'rel', from: uid, d: m.d }); return; }
