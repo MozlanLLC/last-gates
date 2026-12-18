@@ -34,11 +34,47 @@ jobs:
       - name: Copy the game into the Android project
         run: npx cap sync android
 
+      - name: Use the permanent signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then echo "Секретов ANDROID_KEYSTORE_B64 и ANDROID_KEYSTORE_PASS нет — APK подписывается отладочным ключом"; exit 0; fi
+          test -f android/app/build.gradle
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/lastgates.p12"
+          echo "LG_KEYSTORE=$RUNNER_TEMP/lastgates.p12" >> "$GITHUB_ENV"
+          echo "LG_KEYSTORE_PASS=$KS_PASS" >> "$GITHUB_ENV"
+          cat >> android/app/build.gradle <<'EOF'
+
+          android {
+              signingConfigs {
+                  lastgates {
+                      storeFile file(System.getenv("LG_KEYSTORE"))
+                      storePassword System.getenv("LG_KEYSTORE_PASS")
+                      keyAlias "lastgates"
+                      keyPassword System.getenv("LG_KEYSTORE_PASS")
+                      storeType "pkcs12"
+                  }
+              }
+              buildTypes {
+                  debug {
+                      signingConfig signingConfigs.lastgates
+                  }
+              }
+          }
+          EOF
+          echo "APK будет подписан постоянным ключом lastgates"
+
       - name: Build the debug APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+
+      - name: Show the APK signing certificate
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk | grep -E "DN|SHA-256" || true
 
       - uses: actions/upload-artifact@v4
         with:
