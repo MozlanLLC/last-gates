@@ -18,7 +18,10 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid INTEGER NOT NULL
 CREATE TABLE IF NOT EXISTS chars(uid INTEGER PRIMARY KEY, data TEXT, saved INTEGER, race TEXT, lvl INTEGER, ms INTEGER);
 CREATE TABLE IF NOT EXISTS friends(a INTEGER NOT NULL, b INTEGER NOT NULL, state TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(a,b));
 CREATE TABLE IF NOT EXISTS hall(id INTEGER PRIMARY KEY, uid INTEGER, data TEXT, at INTEGER);
-CREATE TABLE IF NOT EXISTS chars2(uid INTEGER NOT NULL, slot INTEGER NOT NULL, data TEXT, saved INTEGER, race TEXT, lvl INTEGER, ms INTEGER, PRIMARY KEY(uid, slot));`);
+CREATE TABLE IF NOT EXISTS chars2(uid INTEGER NOT NULL, slot INTEGER NOT NULL, data TEXT, saved INTEGER, race TEXT, lvl INTEGER, ms INTEGER, PRIMARY KEY(uid, slot));
+CREATE TABLE IF NOT EXISTS recs(uid INTEGER NOT NULL, k TEXT NOT NULL, v INTEGER NOT NULL, t INTEGER NOT NULL DEFAULT 0, data TEXT, at INTEGER NOT NULL, PRIMARY KEY(uid, k));
+CREATE TABLE IF NOT EXISTS grecs(gk TEXT PRIMARY KEY, v INTEGER NOT NULL, t INTEGER NOT NULL, nicks TEXT, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ach(uid INTEGER PRIMARY KEY, data TEXT, at INTEGER NOT NULL);`);
 try { db.exec('ALTER TABLE users ADD COLUMN cur INTEGER DEFAULT 0'); } catch (e) {}
 if (!db.prepare('SELECT 1 FROM chars2 LIMIT 1').get()) db.exec('INSERT OR IGNORE INTO chars2(uid,slot,data,saved,race,lvl,ms) SELECT uid,0,data,saved,race,lvl,ms FROM chars');
 // активный герой аккаунта: для друзей, группы и Арены
@@ -163,6 +166,7 @@ R['POST /api/friends/add'] = (q, b) => {
   return { ok: true, msg: 'Заявка отправлена: ' + u.nick };
 };
 function addFriendship(a, b) {
+  fcache.delete(a); fcache.delete(b);
   const t = now();
   db.prepare('INSERT INTO friends(a,b,state,since) VALUES(?,?,\'ok\',?) ON CONFLICT(a,b) DO UPDATE SET state=\'ok\'').run(a, b, t);
   db.prepare('INSERT INTO friends(a,b,state,since) VALUES(?,?,\'ok\',?) ON CONFLICT(a,b) DO UPDATE SET state=\'ok\'').run(b, a, t);
@@ -172,15 +176,73 @@ R['POST /api/friends/accept'] = (q, b) => {
   if (!r) return [404, 'Заявка не найдена'];
   addFriendship(q.uid, b.id | 0); return { ok: true };
 };
-R['POST /api/friends/decline'] = (q, b) => { db.prepare('DELETE FROM friends WHERE a=? AND b=? AND state=\'pending\'').run(b.id | 0, q.uid); return { ok: true }; };
-R['POST /api/friends/remove'] = (q, b) => {
+R['POST /api/friends/decline'] = (q, b) => { fcache.delete(q.uid); fcache.delete(b.id | 0); db.prepare('DELETE FROM friends WHERE a=? AND b=? AND state=\'pending\'').run(b.id | 0, q.uid); return { ok: true }; };
+R['POST /api/friends/remove'] = (q, b) => { fcache.delete(q.uid); fcache.delete(b.id | 0);
   db.prepare('DELETE FROM friends WHERE (a=? AND b=?) OR (a=? AND b=?)').run(q.uid, b.id | 0, b.id | 0, q.uid); return { ok: true };
 };
-R['POST /api/friends/block'] = (q, b) => {
+R['POST /api/friends/block'] = (q, b) => { fcache.delete(q.uid); fcache.delete(b.id | 0);
   db.prepare('DELETE FROM friends WHERE (a=? AND b=?) OR (a=? AND b=?)').run(q.uid, b.id | 0, b.id | 0, q.uid);
   db.prepare('INSERT INTO friends(a,b,state,since) VALUES(?,?,\'block\',?)').run(q.uid, b.id | 0, now()); return { ok: true };
 };
-const OPEN = new Set(['GET /api/health', 'POST /api/register', 'POST /api/login']);
+// ---- Зал славы: рекорды экспедиций, групп и Арены
+const REC_K = { deep: 1, kills: 1, arena: 1 };
+R['POST /api/rec'] = (q, b) => {
+  if (limited(q.ip, 'rec', 60, 600e3)) return [429, 'Слишком часто'];
+  const t = now(), f = Math.max(0, Math.min(10, b.f | 0)), tm = Math.max(0, Math.min(36000, b.tm | 0)), k = Math.max(0, Math.min(20000, b.k | 0)), info = JSON.stringify({ race: String(b.race || '').slice(0, 10), lvl: Math.max(0, Math.min(99, b.lvl | 0)) });
+  const up = (key, v, tt) => {
+    const o = db.prepare('SELECT v, t FROM recs WHERE uid=? AND k=?').get(q.uid, key);
+    if (!o || v > o.v || (v === o.v && tt < o.t)) db.prepare('INSERT INTO recs(uid,k,v,t,data,at) VALUES(?,?,?,?,?,?) ON CONFLICT(uid,k) DO UPDATE SET v=excluded.v,t=excluded.t,data=excluded.data,at=excluded.at').run(q.uid, key, v, tt, info, t);
+  };
+  if (f > 0) up('deep', f, tm || 36000);
+  if (k > 0) up('kills', k, tm || 36000);
+  if (b.ar) up('arena', Math.max(0, Math.min(5000, b.ar | 0)), 0);
+  if (Array.isArray(b.g) && b.g.length >= 2 && b.g.length <= 4 && f > 0) {
+    const ids = b.g.map(x => x | 0).filter(x => x > 0);
+    if (ids.includes(q.uid) && ids.length === b.g.length) {
+      const gk = ids.slice().sort((x, y) => x - y).join('-'), o = db.prepare('SELECT v, t FROM grecs WHERE gk=?').get(gk), tt = tm || 36000;
+      if (!o || f > o.v || (f === o.v && tt < o.t)) db.prepare('INSERT INTO grecs(gk,v,t,nicks,at) VALUES(?,?,?,?,?) ON CONFLICT(gk) DO UPDATE SET v=excluded.v,t=excluded.t,nicks=excluded.nicks,at=excluded.at').run(gk, f, tt, JSON.stringify(ids.map(nickOf)), t);
+    }
+  }
+  return { ok: true };
+};
+let topCache = null, topAt = 0;
+R['GET /api/top'] = (q) => {
+  if (!topCache || now() - topAt > 30e3) {
+    const list = (key, ord) => db.prepare('SELECT r.uid, r.v, r.t, r.data, u.nick FROM recs r JOIN users u ON u.id=r.uid WHERE r.k=? ORDER BY ' + ord + ' LIMIT 10').all(key).map(r => { let d = {}; try { d = JSON.parse(r.data || '{}'); } catch (e) {} return { uid: r.uid, nick: r.nick, v: r.v, t: r.t, race: d.race || null, lvl: d.lvl || 0 }; });
+    topCache = {
+      deep: list('deep', 'r.v DESC, r.t ASC'),
+      kills: list('kills', 'r.v DESC, r.t ASC'),
+      arena: list('arena', 'r.v DESC'),
+      groups: db.prepare('SELECT v, t, nicks FROM grecs ORDER BY v DESC, t ASC LIMIT 10').all().map(r => { let n = []; try { n = JSON.parse(r.nicks || '[]'); } catch (e) {} return { v: r.v, t: r.t, nicks: n }; }),
+      heroes: db.prepare('SELECT u.id AS uid, u.nick, c.race, c.lvl, c.ms FROM users u JOIN ' + CUR + ' WHERE c.data IS NOT NULL ORDER BY c.lvl DESC, c.ms DESC LIMIT 10').all().map(r => ({ uid: r.uid, nick: r.nick, race: r.race, lvl: r.lvl || 0, ms: r.ms || 0 }))
+    };
+    topAt = now();
+  }
+  const me = {}; for (const k in REC_K) { const r = db.prepare('SELECT v, t FROM recs WHERE uid=? AND k=?').get(q.uid, k); if (r) me[k] = r; }
+  return Object.assign({ me }, topCache);
+};
+// ---- Достижения аккаунта (общие для всех героев): объединяем с копией на устройстве
+R['GET /api/ach'] = (q) => { const r = db.prepare('SELECT data FROM ach WHERE uid=?').get(q.uid); let d = null; try { d = r && JSON.parse(r.data); } catch (e) {} return { d }; };
+R['POST /api/ach'] = (q, b) => {
+  const j = JSON.stringify(b.d || {}); if (j.length > 20000) return [413, 'Слишком много данных'];
+  const r = db.prepare('SELECT data FROM ach WHERE uid=?').get(q.uid); let o = {}; try { o = (r && JSON.parse(r.data)) || {}; } catch (e) {}
+  const n = b.d || {}, u = Object.assign({}, o.u || {}), c = Object.assign({}, o.c || {});
+  for (const k in (n.u || {})) if (typeof n.u[k] === 'number' && (!u[k] || n.u[k] < u[k])) u[k] = n.u[k];
+  for (const k in (n.c || {})) if (typeof n.c[k] === 'number' && (!(k in c) || n.c[k] > c[k])) c[k] = Math.min(1e9, n.c[k]);
+  const d = { u, c, title: typeof n.title === 'string' ? n.title.slice(0, 24) : (o.title || '') };
+  db.prepare('INSERT INTO ach(uid,data,at) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE SET data=excluded.data,at=excluded.at').run(q.uid, JSON.stringify(d), now());
+  return { d };
+};
+// ---- Ошибки с устройств: пишем в errors.log (до 5 МБ, затем errors.log.1)
+const ERRF = path.join(DATA, 'errors.log');
+R['POST /api/err'] = (q, b) => {
+  if (limited(q.ip, 'err', 30, 600e3)) return { ok: true };
+  const cut = (x, n) => String(x == null ? '' : x).slice(0, n);
+  const line = JSON.stringify({ at: new Date().toISOString(), ip: cut(q.ip, 64), v: cut(b.v, 16), m: cut(b.m, 400), src: cut(b.src, 200), l: b.l | 0, c: b.c | 0, st: cut(b.st, 1500), sc: cut(b.sc, 24), ua: cut(b.ua, 200), n: Math.max(1, Math.min(999, b.n | 0)) }) + '\n';
+  try { if (fs.existsSync(ERRF) && fs.statSync(ERRF).size > 5e6) fs.renameSync(ERRF, ERRF + '.1'); fs.appendFileSync(ERRF, line); } catch (e) {}
+  return { ok: true };
+};
+const OPEN = new Set(['GET /api/health', 'POST /api/register', 'POST /api/login', 'POST /api/err']);
 
 // ---- HTTP
 function send(res, code, obj) {
@@ -255,6 +317,11 @@ function leaveParty(uid, why) {
   partyPush(p);
 }
 function areFriends(a, b) { return !!db.prepare("SELECT 1 FROM friends WHERE a=? AND b=? AND state='ok'").get(a, b); }
+const fcache = new Map(); // uid -> {ids, t}: друзья для общего города
+function friendIds(uid) { const o = fcache.get(uid); if (o && now() - o.t < 30e3) return o.ids; const ids = db.prepare("SELECT b FROM friends WHERE a=? AND state='ok'").all(uid).map(r => r.b); fcache.set(uid, { ids, t: now() }); return ids; }
+const trades = new Map(); // uid -> {a, b, off:{uid:{items,gold}}, rdy:{}, v}
+const treq = new Map();   // uid -> {from, t}: входящий запрос обмена
+function tradeEnd(tr, who, msg) { trades.delete(tr.a); trades.delete(tr.b); [tr.a, tr.b].forEach(x => { if (x !== who) toUid(x, { t: 'tr', op: 'x', msg }); }); }
 
 function onMsg(c, m) {
   const uid = c.uid, pid = userParty.get(uid), p = pid && parties.get(pid);
@@ -321,9 +388,57 @@ function onMsg(c, m) {
       else p.members.forEach(x => { if (x !== uid) toUid(x, msg); });
       return;
     }
-    case 'town': { // позиция героя в общем городе — всем участникам группы (в любом состоянии группы)
-      if (!p || !m.d || typeof m.d !== 'object') return; const j = JSON.stringify(m.d); if (j.length > 300) return;
-      p.members.forEach(x => { if (x !== uid) toUid(x, { t: 'town', from: uid, d: m.d }); });
+    case 'town': { // позиция героя в общем городе — участникам группы и друзьям в сети, которые сейчас в городе
+      if (!m.d || typeof m.d !== 'object') return; const j = JSON.stringify(m.d); if (j.length > 300) return;
+      const sent = new Set([uid]);
+      if (p) p.members.forEach(x => { if (!sent.has(x)) { sent.add(x); toUid(x, { t: 'town', from: uid, d: m.d }); } });
+      friendIds(uid).forEach(x => { if (sent.has(x) || !conns.has(x)) return; const pr = online(x); if (pr && pr.st !== 'city') return; sent.add(x); toUid(x, { t: 'town', from: uid, d: m.d, fr: 1, nk: c.nick }); });
+      return;
+    }
+    case 'who': { // кто это в городе: ник и облик (для друзей и участников группы)
+      const w = m.uid | 0; if (!w || w === uid) return;
+      if (!(areFriends(uid, w) || (p && p.members.includes(w)))) return;
+      const cc = db.prepare('SELECT c.race,c.lvl FROM users u JOIN ' + CUR + ' WHERE u.id=?').get(w) || {};
+      return wsSend(c, { t: 'who', uid: w, nick: nickOf(w), look: looks.get(w) || null, lvl: cc.lvl || 0, race: cc.race || null, fr: areFriends(uid, w) ? 1 : 0, party: userParty.get(w) || 0 });
+    }
+    case 'tr': { // обмен предметами между друзьями или участниками группы
+      const op = m.op;
+      if (op === 'req') {
+        const to = m.to | 0; if (!to || to === uid) return;
+        if (!conns.has(to)) return wsSend(c, { t: 'err', msg: nickOf(to) + ' не в сети' });
+        if (!(areFriends(uid, to) || (p && p.members.includes(to)))) return wsSend(c, { t: 'err', msg: 'Обмен — только с другом или участником группы' });
+        if (trades.has(uid) || trades.has(to)) return wsSend(c, { t: 'err', msg: 'Обмен уже идёт' });
+        treq.set(to, { from: uid, t: now() }); toUid(to, { t: 'tr', op: 'req', from: uid, nick: c.nick });
+        return wsSend(c, { t: 'msg', msg: 'Запрос обмена отправлен: ' + nickOf(to) });
+      }
+      if (op === 'acc') {
+        const r = treq.get(uid); if (!r || r.from !== (m.from | 0) || now() - r.t > 60e3) return wsSend(c, { t: 'err', msg: 'Запрос обмена устарел' });
+        treq.delete(uid); if (trades.has(uid) || trades.has(r.from) || !conns.has(r.from)) return wsSend(c, { t: 'err', msg: 'Обмен сейчас невозможен' });
+        const tr = { a: r.from, b: uid, off: {}, rdy: {}, v: 1 }; tr.off[tr.a] = { items: [], gold: 0 }; tr.off[tr.b] = { items: [], gold: 0 };
+        trades.set(tr.a, tr); trades.set(tr.b, tr);
+        [tr.a, tr.b].forEach(x => { const o = x === tr.a ? tr.b : tr.a; toUid(x, { t: 'tr', op: 'open', with: o, nick: nickOf(o), v: tr.v }); });
+        return;
+      }
+      if (op === 'dec') { const r = treq.get(uid); if (r) { treq.delete(uid); toUid(r.from, { t: 'msg', msg: c.nick + ' отказался от обмена' }); } return; }
+      const tr = trades.get(uid); if (!tr) return; const other = tr.a === uid ? tr.b : tr.a;
+      if (op === 'off') {
+        const items = Array.isArray(m.items) ? m.items.slice(0, 6) : []; if (JSON.stringify(items).length > 60000) return;
+        tr.off[uid] = { items, gold: Math.max(0, Math.min(1e9, m.gold | 0)) }; tr.rdy = {}; tr.v++;
+        toUid(other, { t: 'tr', op: 'off', items, gold: tr.off[uid].gold, v: tr.v });
+        [tr.a, tr.b].forEach(x => toUid(x, { t: 'tr', op: 'rdy', me: false, them: false, v: tr.v }));
+        return;
+      }
+      if (op === 'rdy') {
+        if ((m.v | 0) !== tr.v) return; tr.rdy[uid] = !!m.on;
+        [tr.a, tr.b].forEach(x => toUid(x, { t: 'tr', op: 'rdy', me: !!tr.rdy[x], them: !!tr.rdy[x === tr.a ? tr.b : tr.a], v: tr.v }));
+        if (tr.rdy[tr.a] && tr.rdy[tr.b]) {
+          trades.delete(tr.a); trades.delete(tr.b);
+          toUid(tr.a, { t: 'tr', op: 'done', give: tr.off[tr.a], get: tr.off[tr.b], nick: nickOf(tr.b) });
+          toUid(tr.b, { t: 'tr', op: 'done', give: tr.off[tr.b], get: tr.off[tr.a], nick: nickOf(tr.a) });
+        }
+        return;
+      }
+      if (op === 'x') return tradeEnd(tr, uid, c.nick + ' отменил обмен');
       return;
     }
     case 'rel': {
@@ -379,6 +494,7 @@ server.on('upgrade', (req, sock) => {
     if (c.dead) return; c.dead = true; if (conns.get(c.uid) === c) conns.delete(c.uid);
     const uid = c.uid;
     const qi = aq.findIndex(x => x.uid === uid); if (qi >= 0) aq.splice(qi, 1);
+    const tr0 = trades.get(uid); if (tr0) tradeEnd(tr0, uid, c.nick + ' вышел из игры — обмен отменён');
     const pid2 = userParty.get(uid), p = pid2 && parties.get(pid2);
     if (p && p.state !== 'run') partyPush(p);
     if (userDuel.get(uid) || (p && p.state === 'run')) {
