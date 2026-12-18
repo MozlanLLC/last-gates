@@ -34,6 +34,65 @@ jobs:
       - name: Copy the game into the Android project
         run: npx cap sync android
 
+      - name: Make the app truly fullscreen
+        run: |
+          F=$(find android/app/src/main/java -name 'MainActivity.*' | head -1)
+          echo "MainActivity: $F"
+          test -n "$F"
+          DIR=$(dirname "$F")
+          PKG=$(grep -m1 -E '^package ' "$F" | sed -E 's/^package +//; s/;? *$//')
+          echo "package: $PKG"
+          rm -f "$DIR"/MainActivity.*
+          cat > "$DIR/MainActivity.java" <<EOF
+          package $PKG;
+
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          // Полноэкранный режим: прячем строку состояния и панель навигации,
+          // игра занимает и область выреза камеры. Панели появляются свайпом от края и сами прячутся.
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                          ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                          : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  hideSystemBars();
+              }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  hideSystemBars();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) hideSystemBars();
+              }
+
+              private void hideSystemBars() {
+                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                  WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                  c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                  c.hide(WindowInsetsCompat.Type.systemBars());
+              }
+          }
+          EOF
+          head -3 "$DIR/MainActivity.java"
+
       - name: Use the permanent signing key
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
