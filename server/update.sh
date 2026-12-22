@@ -19,6 +19,8 @@ else
   fi
   rm -f "$TMP"
 fi
+# старое ежедневное копирование теряло последние данные; теперь цельные копии делает сам сервер (backups/)
+rm -f /etc/cron.daily/last-gates-backup
 systemctl restart last-gates
 sleep 1
 systemctl --no-pager --lines=3 status last-gates

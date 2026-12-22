@@ -97,6 +97,19 @@ function session(uid, nick, tag) {
   db.prepare('INSERT INTO sessions(token,uid,exp) VALUES(?,?,?)').run(token, uid, now() + 30 * DAY);
   return { token, nick, tag };
 }
+// сессия живёт 30 дней с последнего захода, а не с момента входа: раз в сутки сдвигаем срок
+function touchSession(token, exp) { if (exp - now() < 29 * DAY) db.prepare('UPDATE sessions SET exp=? WHERE token=?').run(now() + 30 * DAY, token); }
+R['POST /api/pass'] = (q, b) => {
+  if (limited(q.ip, 'pass', 10, 6e5)) return [429, 'Слишком много попыток, подождите 10 минут'];
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(q.uid), np = String(b.pass || '');
+  const h = scryptHash(String(b.old || ''), u.salt);
+  if (!crypto.timingSafeEqual(Buffer.from(h, 'hex'), Buffer.from(u.hash, 'hex'))) return [403, 'Текущий пароль неверен'];
+  if (np.length < 6 || np.length > 64) return [400, 'Новый пароль: от 6 до 64 символов'];
+  const salt = crypto.randomBytes(16).toString('hex');
+  db.prepare('UPDATE users SET salt=?, hash=? WHERE id=?').run(salt, scryptHash(np, salt), q.uid);
+  db.prepare('DELETE FROM sessions WHERE uid=? AND token<>?').run(q.uid, q.token);
+  return { ok: true };
+};
 R['POST /api/logout'] = (q) => { db.prepare('DELETE FROM sessions WHERE token=?').run(q.token); return { ok: true }; };
 
 const slotOf = v => Math.max(0, Math.min(2, v | 0));
@@ -252,19 +265,23 @@ function send(res, code, obj) {
 }
 const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
-  const url = req.url.split('?')[0], key = req.method + ' ' + url, fn = R[key], query = Object.fromEntries(new URL(req.url, 'http://x').searchParams);
+  const url = req.url.split('?')[0], key = req.method + ' ' + url, fn = Object.prototype.hasOwnProperty.call(R, key) ? R[key] : null;
   if (!fn) return send(res, 404, { error: 'Нет такого адреса' });
+  let query; try { query = Object.fromEntries(new URL(req.url, 'http://x').searchParams); } catch (e) { return send(res, 400, { error: 'Неверный адрес' }); }
+  req.on('error', () => {});
   let size = 0; const chunks = [];
   req.on('data', d => { size += d.length; if (size > 400e3) { send(res, 413, { error: 'Слишком большой запрос' }); req.destroy(); } else chunks.push(d); });
   req.on('end', () => {
     if (res.writableEnded) return;
     let b = {};
     try { if (chunks.length) b = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { return send(res, 400, { error: 'Неверный JSON' }); }
+    if (!b || typeof b !== 'object') b = {};
     const q = { ip: req.headers['x-real-ip'] || req.socket.remoteAddress, query };
     if (!OPEN.has(key)) {
       const tok = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
       const s = tok && db.prepare('SELECT s.uid, s.exp, u.nick, u.tag FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=?').get(tok);
       if (!s || s.exp < now()) return send(res, 401, { error: 'Нужно войти в аккаунт заново' });
+      touchSession(tok, s.exp);
       q.uid = s.uid; q.token = tok; q.user = { nick: s.nick, tag: s.tag };
     }
     try {
@@ -289,6 +306,8 @@ let pidSeq = 1;
 
 function wsSend(c, obj) {
   if (!c || c.dead) return;
+  if (c.sock.writableLength > 2e6) { c.sock.destroy(); return; }
+  if (obj.t === 'rel' && obj.d && obj.d.t === 's' && c.sock.writableLength > 2e5) return; // снимок устарел: лучше пропустить, чем копить
   const data = Buffer.from(JSON.stringify(obj));
   let head;
   if (data.length < 126) head = Buffer.from([0x81, data.length]);
@@ -310,7 +329,7 @@ function leaveParty(uid, why) {
   const pid = userParty.get(uid); if (!pid) return; const p = parties.get(pid); userParty.delete(uid); if (!p) return;
   p.members = p.members.filter(x => x !== uid); delete p.ready[uid];
   toUid(uid, { t: 'party', p: null });
-  if (p.state === 'run') { if (p.host === uid) p.members.forEach(m => toUid(m, { t: 'hostgone' })); else toUid(p.host, { t: 'left', uid }); }
+  if (p.state === 'run') { if (p.host === uid) { p.members.forEach(m => toUid(m, { t: 'hostgone' })); p.state = 'lobby'; p.host = 0; p.ready = {}; } else toUid(p.host, { t: 'left', uid }); }
   if (p.members.length < 2 && p.state !== 'run') { p.members.forEach(m => { userParty.delete(m); toUid(m, { t: 'party', p: null }); }); parties.delete(pid); return; }
   if (!p.members.length) { parties.delete(pid); return; }
   if (p.leader === uid) p.leader = p.members[0];
@@ -454,17 +473,19 @@ function onMsg(c, m) {
 }
 
 server.on('upgrade', (req, sock) => {
-  const u = new URL(req.url, 'http://x');
   const fail = () => { try { sock.end('HTTP/1.1 401 Unauthorized\r\n\r\n'); } catch (e) {} };
+  sock.on('error', () => {});
+  let u; try { u = new URL(req.url, 'http://x'); } catch (e) { return fail(); }
   if (u.pathname !== '/ws') return fail();
   const tok = u.searchParams.get('token') || '';
   const s = tok && db.prepare('SELECT s.uid, s.exp, u.nick FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=?').get(tok);
   if (!s || s.exp < now()) return fail();
+  touchSession(tok, s.exp);
   const key = req.headers['sec-websocket-key']; if (!key) return fail();
   const acc = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + acc + '\r\n\r\n');
   sock.setNoDelay(true);
-  const c = { uid: s.uid, nick: s.nick, sock, buf: Buffer.alloc(0), dead: false, seen: now() };
+  const c = { uid: s.uid, nick: s.nick, sock, buf: Buffer.alloc(0), dead: false, seen: now(), rt: now(), rn: 0 };
   const old = conns.get(c.uid); if (old) { old.dead = true; try { old.sock.destroy(); } catch (e) {} }
   if (graces.has(c.uid)) { clearTimeout(graces.get(c.uid)); graces.delete(c.uid); }
   conns.set(c.uid, c);
@@ -487,7 +508,9 @@ server.on('upgrade', (req, sock) => {
       c.buf = b.subarray(need);
       if (op === 8) { sock.end(); return; }
       if (op === 9) { try { sock.write(Buffer.concat([Buffer.from([0x8a, pl.length]), pl])); } catch (e) {} continue; }
-      if (op === 1) { let m; try { m = JSON.parse(pl.toString('utf8')); } catch (e) { continue; } try { onMsg(c, m); } catch (e) { console.error('ws', e); } }
+      if (op === 1) {
+        const tn = now(); if (tn - c.rt > 5000) { c.rt = tn; c.rn = 0; } if (++c.rn > 2500) { console.error('ws: слишком много сообщений', c.uid); return sock.destroy(); }
+        let m; try { m = JSON.parse(pl.toString('utf8')); } catch (e) { continue; } if (!m || typeof m !== 'object') continue; try { onMsg(c, m); } catch (e) { console.error('ws', e); } }
     }
   });
   const bye = () => {
@@ -511,5 +534,42 @@ server.on('upgrade', (req, sock) => {
   sock.on('close', bye); sock.on('error', bye);
 });
 setInterval(() => { const t = now(); for (const c of conns.values()) { if (t - c.seen > 70e3) { try { c.sock.destroy(); } catch (e) {} } else wsSend(c, { t: 'ka' }); } }, 25e3).unref();
+
+const offAt = new Map(); // uid -> когда участник группы пропал из сети
+setInterval(() => {
+  const t = now();
+  for (const p of [...parties.values()]) for (const uid of [...p.members]) {
+    if (conns.has(uid)) { offAt.delete(uid); continue; }
+    if (!offAt.has(uid)) offAt.set(uid, t);
+    else if (p.state !== 'run' && t - offAt.get(uid) > 10 * 60e3) { offAt.delete(uid); leaveParty(uid); }
+  }
+  for (const uid of offAt.keys()) if (!userParty.has(uid)) offAt.delete(uid);
+  for (const [uid, iv] of invites) { for (const [ip, it] of iv) if (t - it > 120e3) iv.delete(ip); if (!iv.size) invites.delete(uid); }
+  for (const [uid, r] of treq) if (t - r.t > 60e3) treq.delete(uid);
+  for (const [uid, pr] of presence) if (!conns.has(uid) && t - pr.t > 36e5) { presence.delete(uid); looks.delete(uid); fcache.delete(uid); }
+}, 60e3).unref();
+
+// ---- Резервные копии: VACUUM INTO даёт цельный снимок даже во время записи (простое копирование файла при WAL теряет последние данные)
+const BDIR = path.join(DATA, 'backups');
+function backup() {
+  try {
+    fs.mkdirSync(BDIR, { recursive: true });
+    const f = path.join(BDIR, 'lastgates-' + new Date().toISOString().slice(0, 10) + '.sqlite');
+    if (fs.existsSync(f)) return;
+    const tmp = f + '.tmp'; try { fs.unlinkSync(tmp); } catch (e) {}
+    db.exec("VACUUM INTO '" + tmp.replace(/'/g, "''") + "'"); fs.renameSync(tmp, f);
+    const all = fs.readdirSync(BDIR).filter(x => /^lastgates-\d{4}-\d\d-\d\d\.sqlite$/.test(x)).sort();
+    all.slice(0, Math.max(0, all.length - 14)).forEach(x => fs.unlinkSync(path.join(BDIR, x)));
+    console.log('Резервная копия: ' + f);
+  } catch (e) { console.error('Резервная копия не удалась', e); }
+}
+setTimeout(backup, +process.env.BACKUP_DELAY || 60e3).unref(); setInterval(backup, 36e5).unref();
+
+// ---- одна ошибка не должна ронять сервер со всеми группами; при остановке закрываем базу
+process.on('uncaughtException', e => console.error('Необработанная ошибка', e));
+process.on('unhandledRejection', e => console.error('Необработанная ошибка', e));
+let stopping = false;
+function stop() { if (stopping) return; stopping = true; for (const c of conns.values()) { try { c.sock.destroy(); } catch (e) {} } try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch (e) {} process.exit(0); }
+process.on('SIGTERM', stop); process.on('SIGINT', stop);
 
 server.listen(PORT, HOST, () => console.log('Последние Врата: сервер на ' + HOST + ':' + PORT + ', данные в ' + DATA));

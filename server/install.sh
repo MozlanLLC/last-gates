@@ -85,15 +85,8 @@ echo "== Сертификат HTTPS"
 certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --redirect || {
   echo "!! Сертификат не получен. Проверьте, что в группе безопасности открыты порты 80 и 443, и запустите скрипт ещё раз."; exit 1; }
 
-echo "== Ежедневная копия базы"
-cat > /etc/cron.daily/last-gates-backup <<EOF
-#!/bin/sh
-mkdir -p $DATA/backup
-sqlite_file=$DATA/lastgates.sqlite
-[ -f \$sqlite_file ] && cp \$sqlite_file $DATA/backup/lastgates-\$(date +%F).sqlite
-find $DATA/backup -name '*.sqlite' -mtime +14 -delete
-EOF
-chmod +x /etc/cron.daily/last-gates-backup
+# Резервные копии базы сервер делает сам: $DATA/backups, раз в день, хранятся 14 дней.
+rm -f /etc/cron.daily/last-gates-backup
 
 sleep 1
 if curl -fsS "https://$DOMAIN/api/health" >/dev/null; then
