@@ -36,6 +36,35 @@ jobs:
           sed -i 's#<application#<uses-permission android:name="android.permission.VIBRATE" />\n    <application#' android/app/src/main/AndroidManifest.xml
           grep -n VIBRATE android/app/src/main/AndroidManifest.xml
 
+      - name: Register the app as a game and let it use the full power of the phone
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/res/xml
+          cat > android/app/src/main/res/xml/game_mode_config.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <game-mode-config xmlns:android="http://schemas.android.com/apk/res/android"
+              android:supportsBatteryGameMode="true"
+              android:supportsPerformanceGameMode="true" />
+          EOF
+          sed -i 's#<application#<application android:appCategory="game" android:hardwareAccelerated="true" android:largeHeap="true"#' "$M"
+          sed -i 's#</application>#    <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />\n    </application>#' "$M"
+          cat "$M"
+          cat >> android/app/build.gradle <<'EOF'
+
+          // без отладочного режима Android выполняет приложение с полной оптимизацией
+          android {
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+              buildTypes {
+                  debug {
+                      debuggable false
+                  }
+              }
+          }
+          EOF
+
       - name: Copy the game into the Android project
         run: npx cap sync android
 
@@ -53,7 +82,9 @@ jobs:
 
           import android.os.Build;
           import android.os.Bundle;
+          import android.view.Display;
           import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
           import androidx.core.view.WindowCompat;
           import androidx.core.view.WindowInsetsCompat;
           import androidx.core.view.WindowInsetsControllerCompat;
@@ -74,6 +105,14 @@ jobs:
                       getWindow().setAttributes(lp);
                   }
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  setRefreshRate(0);
+                  // игра сообщает, какую плавность выбрал игрок: 0 — максимум экрана, 60 — беречь заряд
+                  getBridge().getWebView().addJavascriptInterface(new Object() {
+                      @JavascriptInterface
+                      public void setHz(int hz) {
+                          runOnUiThread(() -> setRefreshRate(hz));
+                      }
+                  }, "LGPower");
                   hideSystemBars();
                   // Кнопка «Назад»: сначала спрашиваем игру (закрыть окно, поставить паузу), иначе сворачиваем приложение
                   getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -96,6 +135,29 @@ jobs:
               public void onWindowFocusChanged(boolean hasFocus) {
                   super.onWindowFocusChanged(hasFocus);
                   if (hasFocus) hideSystemBars();
+              }
+
+              // Просим у экрана самую высокую частоту (до 120 Гц) при том же разрешении, либо 60 Гц
+              @SuppressWarnings("deprecation")
+              private void setRefreshRate(int hz) {
+                  try {
+                      Display d = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? getDisplay() : getWindowManager().getDefaultDisplay();
+                      if (d == null) return;
+                      Display.Mode cur = d.getMode(), best = null;
+                      for (Display.Mode m : d.getSupportedModes()) {
+                          if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+                          float r = m.getRefreshRate();
+                          if (r > (hz == 60 ? 61f : 121f) || r < 59f) continue;
+                          if (best == null || r > best.getRefreshRate()) best = m;
+                      }
+                      if (best == null) return;
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      if (lp.preferredDisplayModeId == best.getModeId()) return;
+                      lp.preferredDisplayModeId = best.getModeId();
+                      getWindow().setAttributes(lp);
+                  } catch (Exception e) {
+                      android.util.Log.w("LastGates", "refresh rate", e);
+                  }
               }
 
               private void hideSystemBars() {
